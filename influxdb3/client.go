@@ -26,16 +26,13 @@ package influxdb3
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -100,25 +97,7 @@ func New(config ClientConfig) (*Client, error) {
 	}
 	c.authorization = fmt.Sprintf("%s %s", authScheme, c.config.Token)
 
-	// Prepare SSL certificate pool (if host URL is secure)
-	var certPool *x509.CertPool
 	hostPortURL, secure := ReplaceURLProtocolWithPort(c.config.Host)
-	if config.SSLRootsFilePath != "" && secure {
-		// Use the system certificate pool
-		certPool, err = x509.SystemCertPool()
-		if err != nil {
-			return nil, fmt.Errorf("x509: %w", err)
-		}
-
-		certs, err := os.ReadFile(config.SSLRootsFilePath)
-		if err != nil {
-			return nil, fmt.Errorf("error reading %s: %w", config.SSLRootsFilePath, err)
-		}
-		ok := certPool.AppendCertsFromPEM(certs)
-		if !ok {
-			slog.Warn("No valid certificates found in " + config.SSLRootsFilePath)
-		}
-	}
 
 	// Prepare proxy (if configured)
 	var proxyURL *url.URL
@@ -136,9 +115,14 @@ func New(config ClientConfig) (*Client, error) {
 		// HTTPClient provided by the user.
 		configureHTTPClient(c.config.HTTPClient, config)
 	}
-	if certPool != nil {
-		setHTTPClientCertPool(c.config.HTTPClient, certPool, config)
+
+	if secure && (c.config.SSLRootsFilePath != "" || c.config.ClientCertificatePath != "") {
+		err := setTlsConfig(c.config.HTTPClient, config)
+		if err != nil {
+			return nil, fmt.Errorf("TLS configuration fail: %w", err)
+		}
 	}
+
 	if proxyURL != nil {
 		setHTTPClientProxy(c.config.HTTPClient, proxyURL, config)
 	}
@@ -150,7 +134,12 @@ func New(config ClientConfig) (*Client, error) {
 	}
 
 	// Init FlightSQL client
-	err = c.initializeQueryClient(hostPortURL, secure, proxyURL)
+	var tlsConfig *tls.Config
+	if transport, ok := c.config.HTTPClient.Transport.(*http.Transport); ok {
+		tlsConfig = transport.TLSClientConfig
+	}
+
+	err = c.initializeQueryClient(hostPortURL, secure, proxyURL, tlsConfig)
 	if err != nil {
 		return nil, fmt.Errorf("flight client: %w", err)
 	}
@@ -222,14 +211,31 @@ func setHTTPClientProxy(httpClient *http.Client, proxyURL *url.URL, config Clien
 	}
 }
 
-func setHTTPClientCertPool(httpClient *http.Client, certPool *x509.CertPool, config ClientConfig) {
+func setTlsConfig(httpClient *http.Client, config ClientConfig) error {
 	ensureTransportSet(httpClient, config)
 	if transport, ok := httpClient.Transport.(*http.Transport); ok {
-		transport.TLSClientConfig = &tls.Config{
-			RootCAs:    certPool,
-			MinVersion: tls.VersionTLS12,
+		if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+			transport.TLSClientConfig.MinVersion = tls.VersionTLS12
 		}
+		if config.SSLRootsFilePath != "" {
+			certPool, err := loadX509CertPool(config.SSLRootsFilePath)
+			if err != nil {
+				return fmt.Errorf("loading SSL certificate pool: %w", err)
+			}
+			transport.TLSClientConfig.RootCAs = certPool
+		}
+		if config.ClientCertificatePath != "" {
+			clientCert, err := loadCertificate(config.ClientCertificatePath, config.ClientKeyPath, config.ClientKeyFilePassword)
+			if err != nil {
+				return fmt.Errorf("loading client certificate: %w", err)
+			}
+			transport.TLSClientConfig.Certificates = []tls.Certificate{clientCert}
+		}
+	} else {
+		return fmt.Errorf("TLS configuration requires an *http.Transport, got %T", httpClient.Transport)
 	}
+
+	return nil
 }
 
 // NewFromConnectionString creates new Client from the specified connection string.

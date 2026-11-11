@@ -4,6 +4,7 @@
 
 ### Features
 
+1. [#303](https://github.com/InfluxCommunity/influxdb3-go/pull/303): Add support for custom mTLS configurations.
 1. [#309](https://github.com/InfluxCommunity/influxdb3-go/pull/309): Support passing []grpc.DialOption to client config.
 
 ### BREAKING CHANGES
