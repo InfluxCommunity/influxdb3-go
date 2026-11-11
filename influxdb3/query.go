@@ -29,7 +29,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -44,14 +43,10 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-func (c *Client) initializeQueryClient(hostPortURL string, secure bool, proxyURL *url.URL) error {
+func (c *Client) initializeQueryClient(hostPortURL string, secure bool, proxyURL *url.URL, tlsConfig *tls.Config) error {
 	var transport grpc.DialOption
 
 	if secure {
-		var tlsConfig *tls.Config
-		if transport, ok := c.config.HTTPClient.Transport.(*http.Transport); ok {
-			tlsConfig = transport.TLSClientConfig
-		}
 		transport = grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig))
 	} else {
 		transport = grpc.WithTransportCredentials(insecure.NewCredentials())
