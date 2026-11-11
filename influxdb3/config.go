@@ -153,6 +153,16 @@ type ClientConfig struct {
 	// SSL root certificates file path
 	SSLRootsFilePath string
 
+	// Client certificate file path when config mTLS
+	ClientCertificatePath string
+
+	// Client certificate key file path when config mTLS
+	// Encrypted client key files are not supported.
+	ClientKeyPath string
+
+	// Client certificate key file password when config mTLS
+	ClientKeyFilePassword string
+
 	// Proxy URL
 	Proxy string
 
@@ -171,6 +181,23 @@ func (c *ClientConfig) validate() error {
 	}
 	if c.Token == "" {
 		return errors.New("no token specified")
+	}
+
+	if c.ClientCertificatePath != "" || c.SSLRootsFilePath != "" {
+		u, err := url.Parse(c.Host)
+		if err != nil {
+			return err
+		}
+
+		if u.Scheme == schemeHTTP {
+			return errors.New("ClientCertificatePath or SSLRootsFilePath is not supported for HTTP")
+		}
+	}
+
+	if c.ClientCertificatePath != "" {
+		if !IsPfxCertificateFile(c.ClientCertificatePath) && c.ClientKeyPath == "" {
+			return errors.New("client key file is required")
+		}
 	}
 
 	return nil
