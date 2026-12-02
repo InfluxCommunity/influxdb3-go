@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow/flight"
+	"google.golang.org/grpc"
 )
 
 const (
@@ -157,6 +158,10 @@ type ClientConfig struct {
 
 	// Flight client middleware
 	Middleware []flight.ClientMiddleware
+
+	// gRPC dial options.
+	// Your transport passed in DialOptions will override the default transport created by the query api.
+	DialOptions []grpc.DialOption
 }
 
 // validate validates the config.
