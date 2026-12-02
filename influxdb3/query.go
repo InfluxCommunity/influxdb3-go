@@ -57,9 +57,9 @@ func (c *Client) initializeQueryClient(hostPortURL string, secure bool, proxyURL
 		transport = grpc.WithTransportCredentials(insecure.NewCredentials())
 	}
 
-	opts := []grpc.DialOption{
-		transport,
-	}
+	opts := make([]grpc.DialOption, 0, 1+len(c.config.DialOptions))
+	opts = append(opts, transport)
+	opts = append(opts, c.config.DialOptions...)
 
 	if proxyURL != nil {
 		// Configure the grpc-go client to use a proxy by setting the HTTPS_PROXY environment variable.

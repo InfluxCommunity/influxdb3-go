@@ -1,12 +1,17 @@
 package influxdb3
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
+	"github.com/InfluxCommunity/influxdb3-go/v2/influxdb3/testutil"
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/stats"
 )
 
 func TestQueryOptions(t *testing.T) {
@@ -290,4 +295,40 @@ func TestWithDefaultTagsCopiesInput(t *testing.T) {
 	); diff != "" {
 		t.Fatal(diff)
 	}
+}
+
+type testStatsHandler struct {
+	connHandled bool
+}
+
+func (h *testStatsHandler) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
+	h.connHandled = true
+	return ctx
+}
+
+func (h *testStatsHandler) HandleConn(context.Context, stats.ConnStats) {}
+func (h *testStatsHandler) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context {
+	return ctx
+}
+func (h *testStatsHandler) HandleRPC(context.Context, stats.RPCStats) {}
+
+func TestQueryWithDialOptionsStatsHandler(t *testing.T) {
+	s := *testutil.StartMockFlightServer(t, 100)
+	defer s.Shutdown()
+
+	sh := &testStatsHandler{}
+	client, err := New(ClientConfig{
+		Host:     "http://" + s.Addr().String(),
+		Token:    "my_token",
+		Database: "test_db",
+		DialOptions: []grpc.DialOption{
+			grpc.WithStatsHandler(sh),
+		},
+	})
+	require.NoError(t, err)
+	defer client.Close()
+
+	_, err = client.Query(context.Background(), "SELECT * FROM test")
+	require.NoError(t, err)
+	assert.True(t, sh.connHandled, "expected gRPC stats handler to capture connection")
 }
