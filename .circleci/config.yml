@@ -102,10 +102,27 @@ jobs:
               --export-db-as TESTING_INFLUXDB_DATABASE \
               --export-token-as TESTING_INFLUXDB_TOKEN
       - run:
+          name: Generate self-signed certificates
+          command: bash ./scripts/generate-self-signed-cert.sh
+      - run:
           name: Run tests
           command: |
             PKGS=$(go list ./... | grep -Ev '/examples/|/influxdb3/testutil')
             go test -v -race -cover -coverprofile=coverage.out --tags e2e ${PKGS}
+      - run:
+          name: Remove self-signed certificates
+          command: |
+            rm -f influxdb3/testdata/certificates/influxdb.crt \
+              influxdb3/testdata/certificates/influxdb.key \
+              influxdb3/testdata/certificates/influxdb.pem \
+              influxdb3/testdata/certificates/other-server.crt \
+              influxdb3/testdata/certificates/other-server.key \
+              influxdb3/testdata/certificates/other-server.pem \
+              influxdb3/testdata/certificates/client.crt \
+              influxdb3/testdata/certificates/client.key \
+              influxdb3/testdata/certificates/client.pem \
+              influxdb3/testdata/certificates/client-encrypted.key
+          when: always
       - run:
           name: Coverage Report
           command: |
