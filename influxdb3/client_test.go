@@ -1500,6 +1500,7 @@ type TlsTestCase struct {
 }
 
 func TestWriteSecureServer(t *testing.T) {
+	// Please run generate-self-signed-cert.sh script before run these TLS/mTLS tests.
 	testCases := []TlsTestCase{
 		{
 			name:           "tls success with valid server certificate",
@@ -1576,6 +1577,7 @@ func TestWriteSecureServer(t *testing.T) {
 }
 
 func TestQuerySecureServer(t *testing.T) {
+	// Please run generate-self-signed-cert.sh script before run these TLS/mTLS tests.
 	testCases := []TlsTestCase{
 		{
 			name:           "tls success with valid server certificate",
