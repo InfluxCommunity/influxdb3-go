@@ -24,21 +24,75 @@ package influxdb3
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
 	"time"
 
+	"github.com/InfluxCommunity/influxdb3-go/v2/influxdb3/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Run scripts/generate-self-signed-cert.sh to generate test certificates.
+func TestMain(m *testing.M) {
+	if err := ensureTestCertificates(); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to generate test certificates: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+// ensureTestCertificates generates the certificates used by the TLS/mTLS
+// tests (see testdata/certificates) if they are not already present.
+func ensureTestCertificates() error {
+	requiredFiles := []string{
+		influxdbServerCertFile,
+		influxdbP12,
+		influxdbKeyFile,
+		otherServerCertFile,
+		otherKeyFile,
+		otherCertP12,
+		clientCertFile,
+		clientKeyFile,
+		clientCertP12,
+	}
+
+	allExist := true
+	for _, f := range requiredFiles {
+		if _, err := os.Stat(f); err != nil {
+			allExist = false
+			break
+		}
+	}
+	if allExist {
+		return nil
+	}
+
+	scriptPath := filepath.Join("..", "scripts", "generate-self-signed-cert.sh")
+	if _, err := os.Stat(scriptPath); err != nil {
+		return fmt.Errorf("certificate generation script not found at %s: %w", scriptPath, err)
+	}
+
+	cmd := exec.Command("bash", scriptPath) // #nosec G204
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("running %s: %w", scriptPath, err)
+	}
+
+	return nil
+}
 
 func TestNew(t *testing.T) {
 	_, err := New(ClientConfig{})
@@ -125,6 +179,43 @@ func TestNewWithCertificates(t *testing.T) {
 	assert.Nil(t, c)
 	require.Error(t, err)
 	assert.Regexp(t, `error reading testdata[/\\]non\-existing\-file`, err.Error())
+}
+
+func TestNewWithIncorrectClientCertificatesSetting(t *testing.T) {
+	type Test struct {
+		clientCert   string
+		clientKey    string
+		expectedFail bool
+	}
+
+	tests := []Test{
+		{clientCert: "path/to/client.crt", clientKey: "path/to/client.key", expectedFail: false},
+		{clientCert: "path/to/client.pem", clientKey: "path/to/client.key", expectedFail: false},
+		{clientCert: "path/to/client.cert", clientKey: "path/to/client.key", expectedFail: false},
+
+		{clientCert: "path/to/client.p12", clientKey: "", expectedFail: false},
+		{clientCert: "path/to/client.pfx", clientKey: "", expectedFail: false},
+
+		{clientCert: "path/to/client.crt", clientKey: "", expectedFail: true},
+		{clientCert: "path/to/client.pem", clientKey: "", expectedFail: true},
+		{clientCert: "path/to/client.cert", clientKey: "", expectedFail: true},
+	}
+
+	for _, test := range tests {
+		_, err := New(ClientConfig{
+			Host:                  "https://localhost:8086",
+			Token:                 "my-token",
+			ClientCertificatePath: test.clientCert,
+			ClientKeyPath:         test.clientKey,
+		})
+
+		if test.expectedFail {
+			require.Error(t, err)
+			assert.Contains(t, `client key file is required`, err.Error())
+		} else {
+			assert.NotContains(t, `client key file is required`, err.Error())
+		}
+	}
 }
 
 func TestNewWithProxy(t *testing.T) {
@@ -1456,4 +1547,254 @@ func TestGetVersionMalformJson(t *testing.T) {
 	version, err := client.GetServerVersion()
 	assert.Contains(t, err.Error(), "invalid character")
 	assert.Empty(t, version)
+}
+
+const (
+	influxdbServerCertFile = "testdata/certificates/influxdb.crt"
+	influxdbKeyFile        = "testdata/certificates/influxdb.key"
+	influxdbP12            = "testdata/certificates/influxdb.p12"
+
+	otherServerCertFile = "testdata/certificates/other-server.crt"
+	otherKeyFile        = "testdata/certificates/other-server.key"
+	otherCertP12        = "testdata/certificates/other-server.p12"
+
+	clientCertFile = "testdata/certificates/client.crt"
+	clientKeyFile  = "testdata/certificates/client.key"
+	clientCertP12  = "testdata/certificates/client.p12"
+
+	password = "changeit"
+)
+
+func createSecureWriteServer(t *testing.T, clientCertFile string) *httptest.Server {
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "{}")
+	}))
+
+	tlsConfig, err := createServerTlsConfig(influxdbServerCertFile, influxdbKeyFile, clientCertFile)
+	if err != nil {
+		t.Fatalf("failed to create server TLS config: %v", err)
+	}
+	ts.TLS = tlsConfig
+	ts.StartTLS()
+	return ts
+}
+
+type TlsTestCase struct {
+	name              string
+	serverCertPath    string
+	clientCertPath    string
+	clientCertKeyPath string
+	password          string
+	assertErr         func(t *testing.T, clientErr, writeErr error)
+}
+
+func TestWriteSecureServer(t *testing.T) {
+	// Certificates required for these TLS/mTLS tests are generated automatically by TestMain.
+	testCases := []TlsTestCase{
+		{
+			name:           "tls success with valid server certificate",
+			serverCertPath: influxdbServerCertFile,
+		},
+		{
+			name:           "tls fail with wrong server certificate",
+			serverCertPath: otherServerCertFile,
+			assertErr: func(t *testing.T, clientErr, writeErr error) {
+				require.NoError(t, clientErr)
+				var certErr *tls.CertificateVerificationError
+				require.ErrorAs(t, writeErr, &certErr)
+			},
+		},
+		{
+			name:              "mtls success with valid client and server certificates",
+			serverCertPath:    influxdbServerCertFile,
+			clientCertPath:    clientCertFile,
+			clientCertKeyPath: clientKeyFile,
+		},
+		{
+			name:           "mtls success with valid client p12 file",
+			serverCertPath: influxdbServerCertFile,
+			clientCertPath: clientCertP12,
+			password:       password,
+		},
+		{
+			name:           "mtls fail with wrong password client p12 file",
+			serverCertPath: influxdbServerCertFile,
+			clientCertPath: clientCertP12,
+			password:       "wrongpass",
+			assertErr: func(t *testing.T, clientErr, writeErr error) {
+				require.Error(t, clientErr)
+				assert.Contains(t, clientErr.Error(), "loading client certificate: pkcs12: decryption password incorrect")
+			},
+		},
+		{
+			name:              "mtls fail with wrong client certificates",
+			serverCertPath:    influxdbServerCertFile,
+			clientCertPath:    otherServerCertFile,
+			clientCertKeyPath: otherKeyFile,
+			assertErr: func(t *testing.T, clientErr, writeErr error) {
+				require.NoError(t, clientErr)
+				require.Error(t, writeErr)
+				assert.Contains(t, writeErr.Error(), "certificate required")
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			clientCert := ""
+			// tc.clientCertPath != "" means this is a mTLS test
+			if tc.clientCertPath != "" {
+				clientCert = clientCertFile
+			}
+			ts := createSecureWriteServer(t, clientCert)
+			defer ts.Close()
+
+			client, clientErr := createClient(t, ts.URL, tc.serverCertPath, tc.clientCertPath, tc.clientCertKeyPath, tc.password)
+			var writeErr error
+			if client != nil {
+				writeErr = client.Write(context.Background(), []byte("test,type=negative val=1"))
+			}
+
+			if tc.assertErr != nil {
+				tc.assertErr(t, clientErr, writeErr)
+			} else {
+				require.NoError(t, clientErr)
+				require.NoError(t, writeErr)
+			}
+		})
+	}
+}
+
+func TestQuerySecureServer(t *testing.T) {
+	// Certificates required for these TLS/mTLS tests are generated automatically by TestMain.
+	testCases := []TlsTestCase{
+		{
+			name:           "tls success with valid server certificate",
+			serverCertPath: influxdbServerCertFile,
+		},
+		{
+			name:           "tls fail with wrong server certificate",
+			serverCertPath: otherServerCertFile,
+			assertErr: func(t *testing.T, clientErr, queryError error) {
+				require.NoError(t, clientErr)
+				assert.Contains(t, queryError.Error(), "tls: failed to verify certificate")
+			},
+		},
+		{
+			name:              "mtls success with valid client and server certificates",
+			serverCertPath:    influxdbServerCertFile,
+			clientCertPath:    clientCertFile,
+			clientCertKeyPath: clientKeyFile,
+		},
+		{
+			name:           "mtls success with valid client p12 file",
+			serverCertPath: influxdbServerCertFile,
+			clientCertPath: clientCertP12,
+			password:       password,
+		},
+		{
+			name:           "mtls fail with wrong password client p12 file",
+			serverCertPath: influxdbServerCertFile,
+			clientCertPath: clientCertP12,
+			password:       "wrongpass",
+			assertErr: func(t *testing.T, clientErr, queryError error) {
+				require.Error(t, clientErr)
+				assert.Contains(t, clientErr.Error(), "loading client certificate: pkcs12: decryption password incorrect")
+			},
+		},
+		{
+			name:              "mtls fail with wrong client certificates",
+			serverCertPath:    influxdbServerCertFile,
+			clientCertPath:    otherServerCertFile,
+			clientCertKeyPath: otherKeyFile,
+			assertErr: func(t *testing.T, clientErr, queryError error) {
+				require.NoError(t, clientErr)
+				require.Error(t, queryError)
+				assert.Regexp(t, `(tls: certificate required|rpc error)`, queryError.Error())
+
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			clientCert := ""
+			// tc.clientCertPath != "" means this is a mTLS test
+			if tc.clientCertPath != "" {
+				clientCert = clientCertFile
+			}
+
+			tlsConfig, err := createServerTlsConfig(influxdbServerCertFile, influxdbKeyFile, clientCert)
+			require.NoError(t, err)
+
+			server := *testutil.StartMockFlightServer(t, 0, tlsConfig)
+			defer func() {
+				server.Shutdown()
+			}()
+			u := "https://" + server.Addr().String()
+			client, clientErr := createClient(t, u, tc.serverCertPath, tc.clientCertPath, tc.clientCertKeyPath, tc.password)
+			defer func() {
+				if client != nil {
+					client.Close()
+				}
+			}()
+			var queryErr error
+			if client != nil {
+				_, queryErr = client.Query(context.Background(), "select * from test")
+			}
+			if tc.assertErr != nil {
+				tc.assertErr(t, clientErr, queryErr)
+			} else {
+				require.NoError(t, clientErr)
+				require.NoError(t, queryErr)
+			}
+		})
+	}
+}
+
+func createServerTlsConfig(serverCertPath string, serverKeyPath string, clientCertPath string) (*tls.Config, error) {
+	certificate, err := loadCertificate(serverCertPath, serverKeyPath, "")
+	if err != nil {
+		return nil, err
+	}
+
+	tlsConfig := &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+	}
+
+	if clientCertPath != "" {
+		clientCertPool, err := loadX509CertPool(clientCertFile)
+		if err != nil {
+			return nil, err
+		}
+		tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+		tlsConfig.ClientCAs = clientCertPool
+	}
+
+	return tlsConfig, nil
+}
+
+func createClient(
+	t *testing.T, url string,
+	serverCert string,
+	clientCert string,
+	clientKey string,
+	clientPassword string) (*Client, error) {
+	client, err := New(ClientConfig{
+		Host:                  url,
+		Token:                 "my-token",
+		Database:              "my-database",
+		SSLRootsFilePath:      serverCert,
+		ClientCertificatePath: clientCert,
+		ClientKeyPath:         clientKey,
+		ClientKeyFilePassword: clientPassword,
+	})
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() {
+		client.Close()
+	})
+
+	return client, nil
 }
