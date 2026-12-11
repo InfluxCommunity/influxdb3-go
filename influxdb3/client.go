@@ -213,31 +213,31 @@ func setHTTPClientProxy(httpClient *http.Client, proxyURL *url.URL, config Clien
 
 func setTlsConfig(httpClient *http.Client, config ClientConfig) error {
 	ensureTransportSet(httpClient, config)
-	if transport, ok := httpClient.Transport.(*http.Transport); ok {
-		if transport.TLSClientConfig == nil {
-			transport.TLSClientConfig = &tls.Config{}
-		}
-		if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
-			transport.TLSClientConfig.MinVersion = tls.VersionTLS12
-		}
-		if config.SSLRootsFilePath != "" {
-			certPool, err := loadX509CertPool(config.SSLRootsFilePath)
-			if err != nil {
-				return fmt.Errorf("loading SSL certificate pool: %w", err)
-			}
-			transport.TLSClientConfig.RootCAs = certPool
-		}
-		if config.ClientCertificatePath != "" {
-			clientCert, err := loadCertificate(config.ClientCertificatePath, config.ClientKeyPath, config.ClientKeyFilePassword)
-			if err != nil {
-				return fmt.Errorf("loading client certificate: %w", err)
-			}
-			transport.TLSClientConfig.Certificates = []tls.Certificate{clientCert}
-		}
-	} else {
+	transport, ok := httpClient.Transport.(*http.Transport)
+	if !ok {
 		return fmt.Errorf("TLS configuration requires an *http.Transport, got %T", httpClient.Transport)
 	}
 
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		transport.TLSClientConfig.MinVersion = tls.VersionTLS12
+	}
+	if config.SSLRootsFilePath != "" {
+		certPool, err := loadX509CertPool(config.SSLRootsFilePath)
+		if err != nil {
+			return fmt.Errorf("loading SSL certificate pool: %w", err)
+		}
+		transport.TLSClientConfig.RootCAs = certPool
+	}
+	if config.ClientCertificatePath != "" {
+		clientCert, err := loadCertificate(config.ClientCertificatePath, config.ClientKeyPath, config.ClientKeyFilePassword)
+		if err != nil {
+			return fmt.Errorf("loading client certificate: %w", err)
+		}
+		transport.TLSClientConfig.Certificates = []tls.Certificate{clientCert}
+	}
 	return nil
 }
 
