@@ -214,6 +214,9 @@ func setHTTPClientProxy(httpClient *http.Client, proxyURL *url.URL, config Clien
 func setTlsConfig(httpClient *http.Client, config ClientConfig) error {
 	ensureTransportSet(httpClient, config)
 	if transport, ok := httpClient.Transport.(*http.Transport); ok {
+		if transport.TLSClientConfig == nil {
+			transport.TLSClientConfig = &tls.Config{}
+		}
 		if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
 			transport.TLSClientConfig.MinVersion = tls.VersionTLS12
 		}
