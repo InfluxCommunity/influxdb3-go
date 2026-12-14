@@ -13,6 +13,7 @@
 
 ### Security
 
+1. [#312](https://github.com/InfluxCommunity/influxdb3-go/pull/312): Upgrade `golang.org/x/net` to v0.64.0 for HTTP/2 security fixes and run the vulnerability scan with Go 1.26.12 for standard library fixes.
 1. [#297](https://github.com/InfluxCommunity/influxdb3-go/pull/297): Upgrade `golang.org/x/net` from v0.58.0 to v0.60.0 to fix HTTP/2 vulnerabilities, including GO-2026-6603, GO-2026-6611, GO-2026-6612, and GO-2026-6617. Update its required `golang.org/x/sys` and `golang.org/x/text` dependencies to v0.48.0 and v0.42.0.
 
 ### CI
