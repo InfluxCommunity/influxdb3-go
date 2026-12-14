@@ -109,10 +109,10 @@ type ClientConfig struct {
 	//   - Transport.IdleConnTimeout: 90s
 	//   - Transport.MaxIdleConns: 100
 	//   - Transport.MaxIdleConnsPerHost: 100
-	// Warning: When TLS/mTLS is configured through SSLRootsFilePath or ClientCertificatePath,... The client will attach
-	// these settings to TLS configuration to your HTTPClient. So clone your HTTPClient before you pass it to the client if you
-	// don't want your HTTPClient to have these TLS/mTLS configuration. e.g. when you want to use your HTTPClient for other
-	// endpoints outside of InfluxDB servers.
+	// Warning: SSLRootsFilePath and ClientCertificatePath modify the HTTP client's transport TLS configuration.
+	// To isolate these settings, copy the http.Client and, if its Transport is non-nil,
+	// assign a clone of its *http.Transport to the copy's Transport field before passing it here.
+	// Copying http.Client alone still shares an existing transport and its connections.
 	HTTPClient *http.Client
 
 	// Timeout specifies the overall time limit for requests made by the Client.

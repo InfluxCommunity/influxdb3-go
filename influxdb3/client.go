@@ -238,6 +238,7 @@ func setTlsConfig(httpClient *http.Client, config ClientConfig) error {
 		if err != nil {
 			return fmt.Errorf("loading client certificate: %w", err)
 		}
+		transport.TLSClientConfig.GetClientCertificate = nil
 		transport.TLSClientConfig.Certificates = []tls.Certificate{clientCert}
 	}
 	return nil
