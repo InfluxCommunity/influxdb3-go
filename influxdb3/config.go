@@ -109,6 +109,10 @@ type ClientConfig struct {
 	//   - Transport.IdleConnTimeout: 90s
 	//   - Transport.MaxIdleConns: 100
 	//   - Transport.MaxIdleConnsPerHost: 100
+	// Warning: SSLRootsFilePath and ClientCertificatePath modify the HTTP client's transport TLS configuration.
+	// To isolate these settings, copy the http.Client and, if its Transport is non-nil,
+	// assign a clone of its *http.Transport to the copy's Transport field before passing it here.
+	// Copying http.Client alone still shares an existing transport and its connections.
 	HTTPClient *http.Client
 
 	// Timeout specifies the overall time limit for requests made by the Client.
@@ -153,6 +157,16 @@ type ClientConfig struct {
 	// SSL root certificates file path
 	SSLRootsFilePath string
 
+	// Client certificate file path when config mTLS
+	ClientCertificatePath string
+
+	// Client certificate key file path when config mTLS
+	// Encrypted client key files are not supported.
+	ClientKeyPath string
+
+	// Client certificate key file password when config mTLS
+	ClientKeyFilePassword string
+
 	// Proxy URL
 	Proxy string
 
@@ -171,6 +185,10 @@ func (c *ClientConfig) validate() error {
 	}
 	if c.Token == "" {
 		return errors.New("no token specified")
+	}
+
+	if c.ClientCertificatePath != "" && !IsPfxCertificateFile(c.ClientCertificatePath) && c.ClientKeyPath == "" {
+		return errors.New("client key file is required")
 	}
 
 	return nil

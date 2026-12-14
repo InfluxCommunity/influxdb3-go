@@ -313,7 +313,7 @@ func (h *testStatsHandler) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) cont
 func (h *testStatsHandler) HandleRPC(context.Context, stats.RPCStats) {}
 
 func TestQueryWithDialOptionsStatsHandler(t *testing.T) {
-	s := *testutil.StartMockFlightServer(t, 100)
+	s := *testutil.StartMockFlightServer(t, 100, nil)
 	defer s.Shutdown()
 
 	sh := &testStatsHandler{}
