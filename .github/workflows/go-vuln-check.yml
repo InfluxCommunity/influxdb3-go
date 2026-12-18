@@ -43,6 +43,6 @@ jobs:
           fi
       - name: Upload vulnerability report
         if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
-        uses: github/codeql-action/upload-sarif@v4.39.5
+        uses: github/codeql-action/upload-sarif@v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/govulncheck.sarif
