@@ -526,6 +526,16 @@ Submit bugs or issues to the repository on GitHub: <https://github.com/InfluxCom
 
 To contribute to this project, fork the repository on GitHub and send a pull request to the `main` branch.
 
+### Running TLS/mTLS tests
+
+The TLS/mTLS tests in `influxdb3/client_test.go` require self-signed certificates in `influxdb3/testdata/certificates`.
+These certificates are generated automatically:
+
+- When running the Go tests (`go test ./...`), a `TestMain` function generates any missing certificates by running
+  [`scripts/generate-self-signed-cert.sh`](./scripts/generate-self-signed-cert.sh) before the tests execute.
+
+`openssl` must be installed and available on your `PATH` for certificate generation to work.
+
 ## Releasing
 
 New releases can be made using the following process:
